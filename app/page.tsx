@@ -18,6 +18,38 @@ type Expense = { id: string; description: string; amount_cents: number; category
 type SessionUser = { id: string; email: string; role: "admin" | "cajero"; username: string | null };
 type AppUser = { id: string; email: string | null; username: string | null; internal_email: boolean; role: "admin" | "cajero"; created_at: string; last_sign_in_at: string | null; banned_until: string | null };
 
+// Cuentas por mesa: 5 cuentas abiertas (Mesa 1–4 y Para llevar). Cada mesa
+// guarda su propio ticket: se cobra por separado y se puede seguir
+// agregando productos a una mesa abierta. Las cuentas abiertas sobreviven
+// al recargar: viven en localStorage (clave "elrodeo_mesas") de este equipo.
+const MESAS = [
+  { id: "mesa1", label: "Mesa 1" },
+  { id: "mesa2", label: "Mesa 2" },
+  { id: "mesa3", label: "Mesa 3" },
+  { id: "mesa4", label: "Mesa 4" },
+  { id: "llevar", label: "P/ Llevar" },
+] as const;
+type MesaId = (typeof MESAS)[number]["id"];
+const MESAS_KEY = "elrodeo_mesas";
+function mesaLabel(id: string): string {
+  return MESAS.find((m) => m.id === id)?.label || "Mesa 1";
+}
+function cargarMesas(): Record<string, Line[]> {
+  try {
+    if (typeof window === "undefined") return {};
+    const raw = window.localStorage.getItem(MESAS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, Line[]> = {};
+    for (const m of MESAS) {
+      const arr = (parsed as any)[m.id];
+      if (Array.isArray(arr)) out[m.id] = arr.filter((l: any) => l && l.product && typeof l.qty === "number");
+    }
+    return out;
+  } catch { return {}; }
+}
+
 // Evento del navegador para instalar la PWA (Chrome/Android y Edge).
 // No existe en el tipado estándar, por eso se define aquí.
 type BeforeInstallPromptEvent = Event & {
@@ -87,7 +119,23 @@ export default function POS() {
   useEffect(() => { document.body.dataset.theme = settings.theme === "claro" ? "claro" : "oscuro"; }, [settings.theme]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [cuts, setCuts] = useState<Cut[]>([]);
-  const [ticket, setTicket] = useState<Line[]>([]);
+  const [ticket, setTicket] = useState<Line[]>(() => cargarMesas()["mesa1"] || []);
+  // Mesa activa y cuentas guardadas de las demás mesas (ver MESAS arriba).
+  // El ticket en pantalla es siempre el de la mesa activa; al cambiar de
+  // mesa se guarda el actual y se carga el de la mesa elegida.
+  const [mesaActiva, setMesaActiva] = useState<MesaId>("mesa1");
+  const [mesas, setMesas] = useState<Record<string, Line[]>>(() => cargarMesas());
+  // Guardar las cuentas abiertas en este equipo cada vez que cambian.
+  useEffect(() => {
+    try { window.localStorage.setItem(MESAS_KEY, JSON.stringify(mesas)); } catch { /* localStorage lleno o bloqueado: las mesas solo viven en memoria */ }
+  }, [mesas]);
+  // Mantener guardado el ticket de la mesa activa mientras se le agregan
+  // productos, para que no se pierda al recargar sin cambiar de mesa.
+  // Cuando el ticket queda vacío no se borra aquí: lo borra cobrar().
+  useEffect(() => {
+    if (!ticket.length) return;
+    setMesas((m) => ({ ...m, [mesaActiva]: ticket }));
+  }, [ticket, mesaActiva]);
   const [pay, setPay] = useState("efectivo");
   const [cash, setCash] = useState("");
   const [customer, setCustomer] = useState("");
@@ -709,6 +757,22 @@ async function load() {
     });
   }
 
+  // Cambiar de mesa: el ticket actual ya quedó guardado en su mesa (ver el
+  // efecto de arriba), así que solo se carga el de la mesa elegida. La
+  // cuenta de una mesa se puede seguir editando: al volver a ella se le
+  // pueden agregar más productos antes de cobrarla.
+  function cambiarMesa(id: MesaId) {
+    if (id === mesaActiva) return;
+    setPrintSale(null); // Nueva cuenta: se cierra el comprobante anterior.
+    setMesaActiva(id);
+    setTicket(mesas[id] || []);
+  }
+
+  // Vaciar la cuenta de la mesa activa después de cobrarla.
+  function limpiarMesaActiva() {
+    setMesas((m) => { const n = { ...m }; delete n[mesaActiva]; return n; });
+  }
+
   // "Otros" con precio variable: se agrega al ticket como renglón
   // "Otros" (o "Otros: <descripción>") con el monto escrito. Cada vez
   // es un renglón nuevo (id único), así se puede cobrar varias veces en
@@ -752,7 +816,7 @@ async function load() {
       setSales((s) => [sale, ...s]);
       setQueue(enqueueOffline({ kind: "sale", tempId, total_cents: total, payment_method: pay, customer_name: customer || null, created_at: createdAt, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsPayload }));
       setMsg(`Venta por ${fmt(total)} guardada sin internet: queda pendiente en este equipo y se sincroniza sola al volver la señal.`);
-      setTicket([]); setCash(""); setCustomer("");
+      setTicket([]); limpiarMesaActiva(); setCash(""); setCustomer("");
       setPrintSale({ sale, cashCents });
       return;
     }
@@ -798,7 +862,7 @@ async function load() {
     } else {
       setMsg(`Venta #${folio} por ${fmt(total)} registrada en pantalla. Conecta la llave anon de Supabase para guardarla en la nube.`);
     }
-    setTicket([]); setCash(""); setCustomer("");
+    setTicket([]); limpiarMesaActiva(); setCash(""); setCustomer("");
     setPrintSale({ sale: printData, cashCents });
   }
 
@@ -1235,6 +1299,19 @@ async function load() {
           <div className="cols">
             <div>
               <h2>Ventas</h2>
+              <div className="mesas">
+                {MESAS.map((m) => {
+                  const items = m.id === mesaActiva ? ticket : (mesas[m.id] || []);
+                  const count = items.reduce((a, l) => a + l.qty, 0);
+                  const sub = items.reduce((a, l) => a + Math.round(l.product.price_cents * l.qty), 0);
+                  return (
+                    <button key={m.id} className={mesaActiva === m.id ? "mesa on" : "mesa"} onClick={() => cambiarMesa(m.id)}>
+                      <b>{m.label}</b>
+                      {count > 0 ? <span>{count} prod · {fmt(sub)}</span> : <span>Vacía</span>}
+                    </button>
+                  );
+                })}
+              </div>
               <div className="grid">
                 {products.filter((p) => p.active).map((p) => (
                   <div key={p.id} className="card prod">
@@ -1289,8 +1366,8 @@ async function load() {
                 )}
                 <div><b>{settings.business_name}</b><div className="muted">{settings.slogan}</div></div>
               </div>
-              <h2>Ticket</h2>
-              {!ticket.length && <p className="muted">Toca un producto para agregarlo.</p>}
+              <h2>Ticket · {mesaLabel(mesaActiva)}</h2>
+              {!ticket.length && <p className="muted">Toca un producto para agregarlo a {mesaLabel(mesaActiva)}.</p>}
               {ticket.map((l, i) => (
                 <div key={i} className="row">
                   <span>{l.product.name} × {l.qty} {l.product.unit}</span>
@@ -1309,7 +1386,7 @@ async function load() {
                 <option value="efectivo">Efectivo</option><option value="tarjeta">Tarjeta</option><option value="transferencia">Transferencia</option>
               </select>
               {pay === "efectivo" && (<><label>Efectivo recibido ($)</label><input type="number" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0.00" /><p>Cambio: <b>{fmt(cambio)}</b></p></>)}
-              <button className="btn" style={{ width: "100%" }} disabled={!ticket.length} onClick={cobrar}>Cobrar {fmt(total)}</button>
+              <button className="btn" style={{ width: "100%" }} disabled={!ticket.length} onClick={cobrar}>Cobrar {mesaLabel(mesaActiva)} · {fmt(total)}</button>
             </div>
           </div>
         )}

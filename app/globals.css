@@ -35,6 +35,17 @@ body[data-theme="claro"] nav button.on { background: var(--accent, #c2410c); col
 
 main { padding: 18px; max-width: 1100px; margin: 0 auto; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+
+/* Cuentas por mesa (Ventas): 5 botones, uno por cuenta abierta. La mesa
+   activa va en coral; cada botón muestra cuántos productos lleva y su
+   subtotal, o "Vacía" si no tiene nada. */
+.mesas { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; }
+.mesa { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid #4a3520; background: #2b1d12; color: #f3e5c8; padding: 10px 14px; border-radius: 14px; font-size: 15px; min-width: 112px; }
+.mesa span { font-size: 13px; opacity: .85; }
+.mesa.on { background: var(--coral); color: #1a120b; border-color: var(--coral); }
+.mesa.on span { opacity: 1; }
+body[data-theme="claro"] .mesa { border: 1px solid #d6d3d1; background: #fff; color: #1c1917; }
+body[data-theme="claro"] .mesa.on { background: var(--accent, #c2410c); color: #fff; border-color: var(--accent, #c2410c); }
 .card { background: #2b1d12; border: 1px solid #3d2c1c; border-radius: 18px; padding: 14px; }
 body[data-theme="claro"] .card { background: #fff; border: 1px solid #e7e5e4; border-radius: 14px; }
 button { cursor: pointer; }
