@@ -57,10 +57,12 @@ type BeforeInstallPromptEvent = Event & {
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 };
 
-// Fecha local del negocio (America/Tijuana) en formato YYYY-MM-DD, para
-// agrupar los gastos (y las ventas) "de hoy" como los ve el usuario.
+// Fecha local del equipo donde corre el POS (el local está en CDMX) en
+// formato YYYY-MM-DD, para agrupar los gastos (y las ventas) "de hoy"
+// como los ve el usuario. Sin zona fija: "hoy" es hoy en ese lugar y el
+// cambio de día es a las 12:00 AM de ahí, no en otra zona horaria.
 function localDay(iso: string) {
-  return new Date(iso).toLocaleDateString("en-CA", { timeZone: "America/Tijuana" });
+  return new Date(iso).toLocaleDateString("en-CA");
 }
 
 // Cuenta admin principal: solo este correo ve las pestañas "Bitácora" y
@@ -118,6 +120,14 @@ export default function POS() {
   // en Personalizar es "claro" se respeta el tema claro.
   useEffect(() => { document.body.dataset.theme = settings.theme === "claro" ? "claro" : "oscuro"; }, [settings.theme]);
   const [sales, setSales] = useState<Sale[]>([]);
+  // Día actual del equipo: se revisa cada minuto para que al llegar las
+  // 12:00 AM los tickets, los gastos y el corte pasen solos al día nuevo
+  // sin recargar la página.
+  const [hoy, setHoy] = useState(() => localDay(new Date().toISOString()));
+  useEffect(() => {
+    const t = setInterval(() => setHoy(localDay(new Date().toISOString())), 60000);
+    return () => clearInterval(t);
+  }, []);
   const [cuts, setCuts] = useState<Cut[]>([]);
   const [ticket, setTicket] = useState<Line[]>(() => cargarMesas()["mesa1"] || []);
   // Mesa activa y cuentas guardadas de las demás mesas (ver MESAS arriba).
@@ -970,10 +980,10 @@ async function load() {
     } else setMsg("Gasto eliminado.");
   }
 
-  const gastosHoy = useMemo(() => expenses.filter((e) => localDay(e.created_at) === localDay(new Date().toISOString())), [expenses]);
+  const gastosHoy = useMemo(() => expenses.filter((e) => localDay(e.created_at) === hoy), [expenses, hoy]);
   const totalGastosHoy = gastosHoy.reduce((s, x) => s + x.amount_cents, 0);
 
-  const ventasHoy = useMemo(() => sales.filter((s) => s.created_at.slice(0, 10) === new Date().toISOString().slice(0, 10)), [sales]);
+  const ventasHoy = useMemo(() => sales.filter((s) => localDay(s.created_at) === hoy), [sales, hoy]);
   const efectivoHoy = ventasHoy.filter((s) => s.payment_method === "efectivo").reduce((s, x) => s + x.total_cents, 0);
   const tarjetaHoy = ventasHoy.filter((s) => s.payment_method === "tarjeta").reduce((s, x) => s + x.total_cents, 0);
   const transfHoy = ventasHoy.filter((s) => s.payment_method === "transferencia").reduce((s, x) => s + x.total_cents, 0);
@@ -1002,8 +1012,8 @@ async function load() {
   }
   function fechaHoraLocal(iso: string): string {
     const d = new Date(iso);
-    const fecha = d.toLocaleDateString("en-CA", { timeZone: "America/Tijuana" });
-    const hora = d.toLocaleTimeString("es-MX", { timeZone: "America/Tijuana", hour: "2-digit", minute: "2-digit", hour12: false });
+    const fecha = d.toLocaleDateString("en-CA");
+    const hora = d.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false });
     return `${fecha} ${hora}`;
   }
   function pesos(cents: number): string {
@@ -1392,10 +1402,11 @@ async function load() {
 
         {tab === "Tickets" && (
           <div>
-            <h2>Tickets</h2>
-            <p className="muted">Todos los tickets cobrados, con la mesa de cada uno. Los tickets de antes de esta función no tienen mesa registrada.</p>
+            <h2>Tickets de hoy</h2>
+            <p className="muted">Solo los tickets de hoy ({new Date().toLocaleDateString("es-MX", { day: "numeric", month: "long", year: "numeric" })}). A las 12:00 AM dejan de verse aquí; las ventas quedan guardadas en la nube y se descargan en Reportes. Los tickets de antes de la función de mesas no tienen mesa registrada.</p>
             <button className="btn sec" style={{ marginBottom: 12 }} onClick={() => setTab("Ventas")}>← Volver a Ventas</button>
-            {sales.map((s) => (
+            {ventasHoy.length > 0 && <p className="muted">{ventasHoy.length} {ventasHoy.length === 1 ? "ticket" : "tickets"} hoy · Total: <b>{fmt(ventasHoy.reduce((s, x) => s + x.total_cents, 0))}</b></p>}
+            {ventasHoy.map((s) => (
               <div key={s.id} className="card" style={{ marginBottom: 10 }}>
                 <div className="row">
                   <span>{s.folio ? `#${s.folio}` : "Pendiente"} · <b>{s.notes || "Sin mesa"}</b> · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
@@ -1404,7 +1415,7 @@ async function load() {
                 {s.items?.length ? <div className="muted" style={{ marginTop: 6 }}>{s.items.map((i) => `${i.product_name} × ${i.quantity}`).join(" · ")}</div> : null}
               </div>
             ))}
-            {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
+            {!ventasHoy.length && <p className="muted">Aún no hay tickets hoy.</p>}
           </div>
         )}
 
