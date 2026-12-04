@@ -153,6 +153,9 @@ export default function POS() {
   // menú. No se agrega al catálogo ni a products: solo va al ticket de
   // esa venta, con product_id null en Supabase.
   const [showOtros, setShowOtros] = useState(false);
+  // Ventas recientes: se muestran solo al tocar el botón, para que la
+  // lista no ocupe espacio en la pantalla principal de Ventas.
+  const [showVentasRecientes, setShowVentasRecientes] = useState(false);
   const [otros, setOtros] = useState({ desc: "", amount: "", qty: "1" });
   // Cantidad elegida por producto antes de agregarlo al ticket: empieza
   // en 1, mínimo 1 y máximo 99. Solo para productos por pieza, litro u
@@ -1350,14 +1353,21 @@ async function load() {
                   <div className="qty"><button onClick={() => setShowOtros(true)}>+ Agregar otro</button></div>
                 )}
               </div>
-              <h2 style={{ marginTop: 20 }}>Ventas recientes</h2>
-              {sales.slice(0, 10).map((s) => (
-                <div key={s.id} className="row">
-                  <span>{s.folio ? `#${s.folio}` : "Pendiente"} · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
-                  <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
-                </div>
-              ))}
-              {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
+              <button className="btn sec" style={{ marginTop: 20 }} onClick={() => setShowVentasRecientes((v) => !v)}>
+                {showVentasRecientes ? "Ocultar ventas recientes" : "Ver ventas recientes"}
+              </button>
+              {showVentasRecientes && (
+                <>
+                  <h2 style={{ marginTop: 16 }}>Ventas recientes</h2>
+                  {sales.slice(0, 10).map((s) => (
+                    <div key={s.id} className="row">
+                      <span>{s.folio ? `#${s.folio}` : "Pendiente"} · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
+                      <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
+                    </div>
+                  ))}
+                  {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
+                </>
+              )}
             </div>
             <div className="card">
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
