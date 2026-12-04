@@ -28,6 +28,9 @@ export type OfflineItem =
       payment_method: string;
       customer_name: string | null;
       created_at: string;
+      // Mesa de la que salió la venta ("Mesa 1" … "P/ Llevar"), para
+      // mostrarla en la pantalla de Tickets. Null en ventas viejas.
+      notes: string | null;
       // Quién vendió: se guarda en Supabase (sales.sold_by_email /
       // sold_by_name) al sincronizar, igual que en una venta online.
       sold_by_email: string | null;

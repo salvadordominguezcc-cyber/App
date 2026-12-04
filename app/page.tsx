@@ -11,7 +11,7 @@ import {
 } from "../lib/offline";
 
 type Line = { product: Product; qty: number };
-type Sale = { id: string; folio: number | null; total_cents: number; payment_method: string; created_at: string; pending?: boolean; sold_by_email?: string | null; sold_by_name?: string | null; items?: { product_name: string; quantity: number; subtotal_cents: number }[] };
+type Sale = { id: string; folio: number | null; total_cents: number; payment_method: string; created_at: string; notes?: string | null; pending?: boolean; sold_by_email?: string | null; sold_by_name?: string | null; items?: { product_name: string; quantity: number; subtotal_cents: number }[] };
 type Cut = { id: string; opening_cents: number; expected_cents: number; counted_cents: number; difference_cents: number; created_at: string; status: string; pending?: boolean };
 type AccessLog = { id: string; user_id: string | null; user_email: string | null; action: string; created_at: string };
 type Expense = { id: string; description: string; amount_cents: number; category: string | null; created_at: string; pending?: boolean };
@@ -107,7 +107,7 @@ function agruparVentasPorPersona(list: Sale[]): Array<[string, { total_cents: nu
 
 // Cajero: Ventas, Catálogo, Gastos, Corte de caja y Reportes.
 // Admin: todo lo anterior + Personalizar, Bitácora y Usuarios.
-const BASE_TABS = ["Ventas", "Catálogo", "Gastos", "Corte de caja", "Reportes"] as const;
+const BASE_TABS = ["Ventas", "Tickets", "Catálogo", "Gastos", "Corte de caja", "Reportes"] as const;
 const ADMIN_TABS = [...BASE_TABS, "Personalizar", "Bitácora", "Usuarios"] as const;
 
 export default function POS() {
@@ -153,9 +153,6 @@ export default function POS() {
   // menú. No se agrega al catálogo ni a products: solo va al ticket de
   // esa venta, con product_id null en Supabase.
   const [showOtros, setShowOtros] = useState(false);
-  // Ventas recientes: se muestran solo al tocar el botón, para que la
-  // lista no ocupe espacio en la pantalla principal de Ventas.
-  const [showVentasRecientes, setShowVentasRecientes] = useState(false);
   const [otros, setOtros] = useState({ desc: "", amount: "", qty: "1" });
   // Cantidad elegida por producto antes de agregarlo al ticket: empieza
   // en 1, mínimo 1 y máximo 99. Solo para productos por pieza, litro u
@@ -252,7 +249,7 @@ async function load() {
       if (prods?.length) setProducts(prods.map((p: any) => ({ ...p, stock: 0, min_stock: 0 })));
       const { data: sett } = await supabase.from("settings").select("*").limit(1).maybeSingle();
       if (sett) { setSettings({ ...SEED_SETTINGS, ...sett }); guardarSettingsLocal({ ...SEED_SETTINGS, ...sett }); }
-      const { data: s } = await supabase.from("sales").select("*, sale_items(product_name, quantity, subtotal_cents)").order("created_at", { ascending: false }).limit(50);
+      const { data: s } = await supabase.from("sales").select("*, sale_items(product_name, quantity, subtotal_cents)").order("created_at", { ascending: false }).limit(200);
       if (s) setSales(s.map((x: any) => ({ ...x, items: x.sale_items })));
       const { data: c } = await supabase.from("cash_cuts").select("*").order("created_at", { ascending: false }).limit(20);
       if (c) setCuts(c);
@@ -338,7 +335,7 @@ async function load() {
           // venta igual se guarda (sin el vendedor).
           const baseSale = {
             folio, total_cents: item.total_cents, payment_method: item.payment_method,
-            customer_name: item.customer_name, notes: null, status: "completada",
+            customer_name: item.customer_name, notes: item.notes ?? null, status: "completada",
           };
           let ins = await supabase.from("sales").insert({
             ...baseSale, sold_by_email: item.sold_by_email ?? null, sold_by_name: item.sold_by_name ?? null,
@@ -809,21 +806,24 @@ async function load() {
     const itemsForState = itemsPayload.map((i) => ({ product_name: i.product_name, quantity: i.quantity, subtotal_cents: i.subtotal_cents }));
     // Quién vendió: correo de la sesión y @usuario si lo tiene.
     const seller = soldBy();
+    // Mesa de la que sale esta venta: se guarda en sales.notes para
+    // mostrarla en la pantalla de Tickets y en el comprobante.
+    const mesaNota = mesaLabel(mesaActiva);
     // Efectivo recibido (para el ticket). Se captura aquí porque al final
     // del cobro se vacían el ticket y el campo de efectivo.
     const cashCents = pay === "efectivo" && cash ? Math.round(parseFloat(cash) * 100) : null;
     // Sin internet: la venta va a la cola offline con folio pendiente y se
     // muestra marcada como tal. Se sincroniza sola al volver la señal.
     if (supabase && (!online || (typeof navigator !== "undefined" && navigator.onLine === false))) {
-      const sale: Sale = { id: tempId, folio: null, total_cents: total, payment_method: pay, created_at: createdAt, pending: true, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsForState };
+      const sale: Sale = { id: tempId, folio: null, total_cents: total, payment_method: pay, created_at: createdAt, notes: mesaNota, pending: true, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsForState };
       setSales((s) => [sale, ...s]);
-      setQueue(enqueueOffline({ kind: "sale", tempId, total_cents: total, payment_method: pay, customer_name: customer || null, created_at: createdAt, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsPayload }));
+      setQueue(enqueueOffline({ kind: "sale", tempId, total_cents: total, payment_method: pay, customer_name: customer || null, created_at: createdAt, notes: mesaNota, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsPayload }));
       setMsg(`Venta por ${fmt(total)} guardada sin internet: queda pendiente en este equipo y se sincroniza sola al volver la señal.`);
       setTicket([]); limpiarMesaActiva(); setCash(""); setCustomer("");
       setPrintSale({ sale, cashCents });
       return;
     }
-    const sale: Sale = { id: tempId, folio, total_cents: total, payment_method: pay, created_at: createdAt, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsForState };
+    const sale: Sale = { id: tempId, folio, total_cents: total, payment_method: pay, created_at: createdAt, notes: mesaNota, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsForState };
     // Comprobante que se muestra al final del cobro. Si la red se cae a
     // mitad del cobro, la venta queda pendiente y sin folio.
     let printData: Sale = sale;
@@ -834,7 +834,7 @@ async function load() {
       // sin ellas y la venta igual se guarda (sin el vendedor).
       const baseSale = {
         folio, total_cents: total, payment_method: pay,
-        customer_name: customer || null, notes: null, status: "completada",
+        customer_name: customer || null, notes: mesaNota, status: "completada",
       };
       let ins = await supabase.from("sales").insert({
         ...baseSale, sold_by_email: seller.email, sold_by_name: seller.name,
@@ -849,7 +849,7 @@ async function load() {
         if (isNetworkError(error)) {
           // Se cayó la red a mitad del cobro: a la cola, sin folio aún.
           setSales((s) => s.map((y) => (y.id === tempId ? { ...y, folio: null, pending: true } : y)));
-          setQueue(enqueueOffline({ kind: "sale", tempId, total_cents: total, payment_method: pay, customer_name: customer || null, created_at: createdAt, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsPayload }));
+          setQueue(enqueueOffline({ kind: "sale", tempId, total_cents: total, payment_method: pay, customer_name: customer || null, created_at: createdAt, notes: mesaNota, sold_by_email: seller.email, sold_by_name: seller.name, items: itemsPayload }));
           setMsg(`Venta por ${fmt(total)} guardada sin internet: queda pendiente en este equipo y se sincroniza sola al volver la señal.`);
           printData = { ...sale, folio: null, pending: true };
         } else {
@@ -1279,6 +1279,7 @@ async function load() {
             <div>Fecha: {new Date(printSale.sale.created_at).toLocaleString("es-MX")}</div>
             <div>Vendió: {printSale.sale.sold_by_name || printSale.sale.sold_by_email || "Sin registro"}</div>
             <div>Pago: {metodoPago(printSale.sale.payment_method)}</div>
+            {printSale.sale.notes && <div>Mesa: <b>{printSale.sale.notes}</b></div>}
             <hr />
             {(printSale.sale.items || []).map((i, idx) => (
               <div key={idx} className="row"><span>{i.product_name} × {i.quantity}</span><b>{fmt(i.subtotal_cents)}</b></div>
@@ -1314,22 +1315,10 @@ async function load() {
                     </button>
                   );
                 })}
-                <button className="btn sec" style={{ alignSelf: "center" }} onClick={() => setShowVentasRecientes((v) => !v)}>
-                  {showVentasRecientes ? "Ocultar ventas recientes" : "Ver ventas recientes"}
+                <button className="btn sec" style={{ alignSelf: "center" }} onClick={() => setTab("Tickets")}>
+                  Ver tickets
                 </button>
               </div>
-              {showVentasRecientes && (
-                <>
-                  <h2 style={{ marginTop: 4 }}>Ventas recientes</h2>
-                  {sales.slice(0, 10).map((s) => (
-                    <div key={s.id} className="row">
-                      <span>{s.folio ? `#${s.folio}` : "Pendiente"} · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
-                      <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
-                    </div>
-                  ))}
-                  {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
-                </>
-              )}
               <div className="grid">
                 {products.filter((p) => p.active).map((p) => (
                   <div key={p.id} className="card prod">
@@ -1398,6 +1387,24 @@ async function load() {
               {pay === "efectivo" && (<><label>Efectivo recibido ($)</label><input type="number" value={cash} onChange={(e) => setCash(e.target.value)} placeholder="0.00" /><p>Cambio: <b>{fmt(cambio)}</b></p></>)}
               <button className="btn" style={{ width: "100%" }} disabled={!ticket.length} onClick={cobrar}>Cobrar {mesaLabel(mesaActiva)} · {fmt(total)}</button>
             </div>
+          </div>
+        )}
+
+        {tab === "Tickets" && (
+          <div>
+            <h2>Tickets</h2>
+            <p className="muted">Todos los tickets cobrados, con la mesa de cada uno. Los tickets de antes de esta función no tienen mesa registrada.</p>
+            <button className="btn sec" style={{ marginBottom: 12 }} onClick={() => setTab("Ventas")}>← Volver a Ventas</button>
+            {sales.map((s) => (
+              <div key={s.id} className="card" style={{ marginBottom: 10 }}>
+                <div className="row">
+                  <span>{s.folio ? `#${s.folio}` : "Pendiente"} · <b>{s.notes || "Sin mesa"}</b> · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
+                  <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
+                </div>
+                {s.items?.length ? <div className="muted" style={{ marginTop: 6 }}>{s.items.map((i) => `${i.product_name} × ${i.quantity}`).join(" · ")}</div> : null}
+              </div>
+            ))}
+            {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
           </div>
         )}
 
