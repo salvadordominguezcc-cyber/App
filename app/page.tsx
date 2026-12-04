@@ -1314,7 +1314,22 @@ async function load() {
                     </button>
                   );
                 })}
+                <button className="btn sec" style={{ alignSelf: "center" }} onClick={() => setShowVentasRecientes((v) => !v)}>
+                  {showVentasRecientes ? "Ocultar ventas recientes" : "Ver ventas recientes"}
+                </button>
               </div>
+              {showVentasRecientes && (
+                <>
+                  <h2 style={{ marginTop: 4 }}>Ventas recientes</h2>
+                  {sales.slice(0, 10).map((s) => (
+                    <div key={s.id} className="row">
+                      <span>{s.folio ? `#${s.folio}` : "Pendiente"} · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
+                      <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
+                    </div>
+                  ))}
+                  {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
+                </>
+              )}
               <div className="grid">
                 {products.filter((p) => p.active).map((p) => (
                   <div key={p.id} className="card prod">
@@ -1353,21 +1368,6 @@ async function load() {
                   <div className="qty"><button onClick={() => setShowOtros(true)}>+ Agregar otro</button></div>
                 )}
               </div>
-              <button className="btn sec" style={{ marginTop: 20 }} onClick={() => setShowVentasRecientes((v) => !v)}>
-                {showVentasRecientes ? "Ocultar ventas recientes" : "Ver ventas recientes"}
-              </button>
-              {showVentasRecientes && (
-                <>
-                  <h2 style={{ marginTop: 16 }}>Ventas recientes</h2>
-                  {sales.slice(0, 10).map((s) => (
-                    <div key={s.id} className="row">
-                      <span>{s.folio ? `#${s.folio}` : "Pendiente"} · {s.payment_method} · {new Date(s.created_at).toLocaleString("es-MX")}{s.sold_by_name || s.sold_by_email ? ` · ${s.sold_by_name || s.sold_by_email}` : ""}{s.pending ? " · ⏳ pendiente de sincronizar" : ""}</span>
-                      <span style={{ display: "flex", gap: 8, alignItems: "center" }}><b>{fmt(s.total_cents)}</b><button className="btn sec" onClick={() => reimprimir(s)}>🖨️ Imprimir</button></span>
-                    </div>
-                  ))}
-                  {!sales.length && <p className="muted">Aún no hay ventas registradas.</p>}
-                </>
-              )}
             </div>
             <div className="card">
               <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
