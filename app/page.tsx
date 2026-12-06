@@ -128,6 +128,10 @@ export default function POS() {
     const t = setInterval(() => setHoy(localDay(new Date().toISOString())), 60000);
     return () => clearInterval(t);
   }, []);
+  // Fecha del reporte: por defecto hoy. Con null ("Todo") se ven todas las
+  // ventas cargadas, como antes. Así los datos de prueba de otro día no se
+  // mezclan con el cierre del día elegido.
+  const [fechaReporte, setFechaReporte] = useState<string | null>(() => localDay(new Date().toISOString()));
   const [cuts, setCuts] = useState<Cut[]>([]);
   const [ticket, setTicket] = useState<Line[]>(() => cargarMesas()["mesa1"] || []);
   // Mesa activa y cuentas guardadas de las demás mesas (ver MESAS arriba).
@@ -990,12 +994,14 @@ async function load() {
   // Efectivo esperado en caja: fondo + ventas en efectivo de hoy
   // − gastos del día (las salidas de caja). Sin gastos queda igual que antes.
   const esperado = Math.round(fondo * 100) + efectivoHoy - totalGastosHoy;
-  const totalVentas = sales.reduce((s, x) => s + x.total_cents, 0);
+  // Ventas del reporte: solo las del día elegido (o todas con "Todo").
+  const ventasReporte = useMemo(() => fechaReporte ? sales.filter((s) => localDay(s.created_at) === fechaReporte) : sales, [sales, fechaReporte]);
+  const totalVentasReporte = ventasReporte.reduce((s, x) => s + x.total_cents, 0);
   // Ventas por persona: quién vendió cada venta (nombre de usuario o
   // correo). Hoy y en todo el historial. El corte sigue sumando todas las
   // ventas del día sin importar quién vendió.
   const ventasPorPersonaHoy = useMemo(() => agruparVentasPorPersona(ventasHoy), [ventasHoy]);
-  const ventasPorPersonaTotal = useMemo(() => agruparVentasPorPersona(sales), [sales]);
+  const ventasPorPersonaReporte = useMemo(() => agruparVentasPorPersona(ventasReporte), [ventasReporte]);
   // Cuánto de lo de hoy aún no está sincronizado (ventas/gastos offline).
   const pendientesHoy = useMemo(() => ({
     ventasEfectivo: ventasHoy.filter((s) => s.pending && s.payment_method === "efectivo").reduce((s, x) => s + x.total_cents, 0),
@@ -1034,7 +1040,7 @@ async function load() {
   const ENCABEZADO_VENTAS = ["Folio", "Fecha y hora", "Total ($)", "Método de pago", "Quién vendió", "Estado", "Producto", "Cantidad", "Precio unitario ($)", "Subtotal ($)"];
   function filasVentasDetalle(): string[][] {
     const filas: string[][] = [];
-    for (const s of sales) {
+    for (const s of ventasReporte) {
       const quien = s.sold_by_name || s.sold_by_email || "Sin registro";
       const estado = s.pending ? "Pendiente de sincronizar" : "Sincronizada";
       const folio = s.folio != null ? String(s.folio) : "Pendiente";
@@ -1047,10 +1053,10 @@ async function load() {
     return filas;
   }
   function descargarCSVVentas() {
-    if (!sales.length) { setMsg("Sin ventas para exportar todavía."); return; }
+    if (!ventasReporte.length) { setMsg("Sin ventas para exportar todavía."); return; }
     const texto = [ENCABEZADO_VENTAS, ...filasVentasDetalle()].map((f) => f.map(csvCelda).join(",")).join("\n");
-    descargarArchivo("ventas-el-rodeo.csv", texto);
-    setMsg(`CSV de ventas descargado (${sales.length} ${sales.length === 1 ? "venta" : "ventas"}). Ábrelo en Google Sheets: Archivo → Importar.`);
+    descargarArchivo(fechaReporte ? `ventas-el-rodeo-${fechaReporte}.csv` : "ventas-el-rodeo.csv", texto);
+    setMsg(`CSV de ventas descargado (${ventasReporte.length} ${ventasReporte.length === 1 ? "venta" : "ventas"}). Ábrelo en Google Sheets: Archivo → Importar.`);
   }
   function descargarCSVCortes() {
     if (!cuts.length) { setMsg("Sin cortes para exportar todavía."); return; }
@@ -1068,11 +1074,11 @@ async function load() {
     setMsg(`CSV de cortes descargado (${cuts.length} ${cuts.length === 1 ? "corte" : "cortes"}). Ábrelo en Google Sheets: Archivo → Importar.`);
   }
   async function copiarVentasTSV() {
-    if (!sales.length) { setMsg("Sin ventas para copiar todavía."); return; }
+    if (!ventasReporte.length) { setMsg("Sin ventas para copiar todavía."); return; }
     const texto = [ENCABEZADO_VENTAS, ...filasVentasDetalle()].map((f) => f.join("\t")).join("\n");
     try {
       await navigator.clipboard.writeText(texto);
-      setMsg(`Ventas copiadas (${sales.length} ${sales.length === 1 ? "venta" : "ventas"}). Pégalas en Google Sheets con Ctrl+V.`);
+      setMsg(`Ventas copiadas (${ventasReporte.length} ${ventasReporte.length === 1 ? "venta" : "ventas"}). Pégalas en Google Sheets con Ctrl+V.`);
     } catch {
       // Fallback para navegadores sin permiso de portapapeles.
       const ta = document.createElement("textarea");
@@ -1540,22 +1546,29 @@ async function load() {
         {tab === "Reportes" && (
           <div>
             <h2>Reportes</h2>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 12 }}>
+              <label style={{ marginBottom: 0 }}>Fecha del reporte</label>
+              <input type="date" value={fechaReporte ?? ""} onChange={(e) => setFechaReporte(e.target.value || null)} style={{ width: "auto" }} />
+              <button className="btn sec" onClick={() => setFechaReporte(hoy)}>Hoy</button>
+              <button className="btn sec" onClick={() => setFechaReporte(null)}>Todo</button>
+            </div>
+            <p className="muted">{fechaReporte ? `Mostrando solo las ventas del ${fechaReporte.split("-").reverse().join("/")} (las de otros días, como los datos de prueba, no se cuentan).` : "Mostrando todas las ventas cargadas."}</p>
             <div className="grid">
-              <div className="card"><div className="muted">Ventas totales</div><div className="big">{fmt(totalVentas)}</div></div>
+              <div className="card"><div className="muted">{fechaReporte ? "Ventas del día elegido" : "Ventas totales"}</div><div className="big">{fmt(totalVentasReporte)}</div><div className="muted">{ventasReporte.length} ventas</div></div>
               <div className="card"><div className="muted">Ventas hoy</div><div className="big">{fmt(ventasHoy.reduce((s, x) => s + x.total_cents, 0))}</div><div className="muted">{ventasHoy.length} ventas</div></div>
               <div className="card"><div className="muted">Productos activos</div><div className="big">{products.filter((p) => p.active).length}</div></div>
             </div>
             <h2 style={{ marginTop: 20 }}>Exportar para Google Sheets</h2>
             <p className="muted">Descarga los datos en CSV y ábrelos en Google Sheets (Archivo → Importar), o copia las ventas y pégalas directo en una hoja. Las ventas pendientes de sincronizar se marcan como “Pendiente de sincronizar”.</p>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button className="btn" onClick={descargarCSVVentas} disabled={!sales.length}>Descargar CSV de ventas</button>
+              <button className="btn" onClick={descargarCSVVentas} disabled={!ventasReporte.length}>Descargar CSV de ventas</button>
               <button className="btn" onClick={descargarCSVCortes} disabled={!cuts.length}>Descargar CSV de cortes</button>
-              <button className="btn sec" onClick={copiarVentasTSV} disabled={!sales.length}>Copiar ventas (para Sheets)</button>
+              <button className="btn sec" onClick={copiarVentasTSV} disabled={!ventasReporte.length}>Copiar ventas (para Sheets)</button>
             </div>
             <h2 style={{ marginTop: 20 }}>Ventas por producto</h2>
             {products.map((p) => {
-              const qty = sales.flatMap((s) => s.items || []).filter((i) => i.product_name === p.name).reduce((s, i) => s + Number(i.quantity), 0);
-              const imp = sales.flatMap((s) => s.items || []).filter((i) => i.product_name === p.name).reduce((s, i) => s + Number(i.subtotal_cents), 0);
+              const qty = ventasReporte.flatMap((s) => s.items || []).filter((i) => i.product_name === p.name).reduce((s, i) => s + Number(i.quantity), 0);
+              const imp = ventasReporte.flatMap((s) => s.items || []).filter((i) => i.product_name === p.name).reduce((s, i) => s + Number(i.subtotal_cents), 0);
               return (<div key={p.id} className="row"><span>{p.name}</span><b>{qty} · {fmt(imp)}</b></div>);
             })}
             <h2 style={{ marginTop: 20 }}>Ventas por persona</h2>
@@ -1564,8 +1577,8 @@ async function load() {
             {ventasPorPersonaHoy.length ? ventasPorPersonaHoy.map(([nombre, v]) => (
               <div key={nombre} className="row"><span>{nombre}</span><b>{v.count} {v.count === 1 ? "venta" : "ventas"} · {fmt(v.total_cents)}</b></div>
             )) : <p className="muted">Sin ventas hoy todavía.</p>}
-            <h3>Total</h3>
-            {ventasPorPersonaTotal.length ? ventasPorPersonaTotal.map(([nombre, v]) => (
+            <h3>Del reporte</h3>
+            {ventasPorPersonaReporte.length ? ventasPorPersonaReporte.map(([nombre, v]) => (
               <div key={nombre} className="row"><span>{nombre}</span><b>{v.count} {v.count === 1 ? "venta" : "ventas"} · {fmt(v.total_cents)}</b></div>
             )) : <p className="muted">Sin ventas registradas todavía.</p>}
           </div>
